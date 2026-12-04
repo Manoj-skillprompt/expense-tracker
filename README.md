@@ -1,56 +1,74 @@
-# Welcome to your Expo app 👋
+# Expense Tracker (offline-first, NPR, Bikram Sambat)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A fast, 100% offline expense tracker built with Expo SDK 58, Expo Router, and `expo-sqlite`. Type or say “250 lunch cash yesterday” and save it in one tap.
 
-## Get started
-
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Run
 
 ```bash
-npm run reset-project
+npm install
+npx expo start          # scan the QR code with Expo Go (voice falls back to a toast)
+npx expo run:android    # dev build: needed for voice input (expo-speech-recognition)
+npx expo run:ios        # macOS only
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## Checks
 
-### Other setup steps
+```bash
+npm run typecheck       # tsc --noEmit
+npm test                # jest (parser, currency, B.S. dates, export); runs with TZ=Asia/Kathmandu
+npx expo lint
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+## How it works
 
-## Learn more
+- **Money** is stored as integer paisa. `src/utils/currency.ts` parses strings without float math and formats amounts as `Rs. 1,25,000.50`.
+- **Dates** are stored as ISO-8601 UTC. `src/utils/bsDate.ts` is the only module that touches the B.S. converter (`nepali-date-converter`, B.S. 2000–2090; see below). Calendar days use the device's local timezone.
+- **Parser**: `src/utils/expenseParser.ts` is a pure function. It handles the amount (`1,200`, `Rs.99.50`, `1.5k`), the date (`today`, `yesterday`, `hijo`, `day before yesterday`, weekdays, `last friday`), the account (from name words and aliases like `esewa` and `khalti`), the category (the matched keyword with the highest `usage_count`), and the note.
+- **Auto-learning**: if you change the category chip before saving, the keyword is upserted into `keyword_mappings`. Accepted guesses bump `usage_count`.
+- **DB**: `src/db/` holds versioned migrations (`PRAGMA user_version`), an idempotent seed, and repositories. UI code never writes SQL.
+- **i18n**: the DB stores keys (`cat_food`, `acc_cash`). Display text lives in `src/constants/labels.ts`.
+- **Theme**: tokens live in `src/theme/tokens.ts` and follow the system light/dark setting.
 
-To learn more about developing your project with Expo, look at the following resources:
+## B.S. calendar data
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+B.S. month lengths can't be calculated. The Nepal Panchang Nirnayak Samiti publishes them each year, and every converter library ships a table of them. We use `nepali-date-converter`. Of six libraries compared, it was the only well-maintained one that matched the official 2082 and 2083 calendars and agreed with the majority in every month from 2000 to 2090. The old `bikram-sambat-js` was a day off for Kartik–Magh 2083.
 
-## Join the community
+Each year, once the next year's official calendar is out:
 
-Join our community of developers creating universal apps.
+1. Run `npm outdated nepali-date-converter`. If there's an update, install it with `npx expo install nepali-date-converter`.
+2. Add the new year's month starts to the "official calendar" test in `src/utils/__tests__/bsDate.test.ts`, then run `npm test`.
+3. If the library is still wrong, add the year to `OFFICIAL_YEARS` in `src/utils/bsDate.ts` (Baisakh 1 in A.D. plus the 12 month lengths).
+4. Ship the fix to installed apps with `eas update`. It's a JS-only change, so no store release is needed.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## Design ("Candy Pop")
+
+The UI follows the Design A handoff (`BUILD_SPEC.md` + `reference/*.dc.html`).
+Every colour, radius, shadow and font lives in `src/theme/tokens.ts`; screens never
+hard-code hex values. The light palette is the handoff exactly; the dark palette
+(Profile → Dark mode: Match phone / Light / Dark) keeps the same accents on ink surfaces.
+
+- Screens: `app/welcome`, `app/(tabs)/{index,activity,insights,budgets}`, `app/voice`,
+  `app/confirm` (review + edit with `?id=`), `app/add`, `app/profile`, `app/categories`, `app/backup`.
+- Shared pieces: `src/components/ui.tsx` (buttons, toggle, rows, chips, sheets, progress),
+  `BottomNav` (raised mic button), `Icon` (the handoff's SVG paths), `Txt` (fonts).
+- Voice parsing: `src/voice/numbers.ts` (spoken numbers, lakh/hajar/sau, Devanagari digits)
+  and `src/voice/parse.ts` (`parseUtterance`, confidence, highlight spans). Tests in
+  `src/voice/__tests__`.
+- Speech needs a development build (`npx expo run:android` / `eas build --profile development`);
+  in Expo Go the Voice screen falls back to typing the same sentence.
+- Local notifications (8 PM daily reminder, budget alerts at 90 % / 100 %) use
+  `expo-notifications`, also a native module.
+
+## Google Drive backup (optional)
+
+Automatic daily backup to a private app folder in the user's Google Drive (`drive.appdata` scope: the app can only see its own backups). Requires a development/production build, not Expo Go.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, enable the **Google Drive API**, and set up the OAuth consent screen with the scope `https://www.googleapis.com/auth/drive.appdata`.
+2. Create OAuth client IDs:
+   - **Android**: package `com.expensetracker.app` + the SHA-1 of every signing key (`eas credentials`, plus the Play Console *App signing* key). No code change needed.
+   - **iOS**: bundle ID `com.expensetracker.app`.
+   - **Web** (optional, only for server-side access).
+3. Copy `.env.example` to `.env.local` and set `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` (and optionally `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`). For EAS builds, add the same values as EAS environment variables.
+4. Rebuild: `eas build --profile development` (or `npx expo run:android`).
+
+Without the iOS client ID the iOS build still works; the Drive section just says it isn't set up.
