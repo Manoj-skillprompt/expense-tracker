@@ -1,5 +1,5 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -118,7 +118,15 @@ function CategoryEditSheet({ editing, onClose }: { editing: { type: TxType; cate
       setType(editing.type);
     }
   }
+  // Stays set after a successful save so a tap during the closing animation can't create a twin;
+  // cleared each time the sheet opens.
+  const saving = useRef(false);
+  useEffect(() => {
+    if (editing) saving.current = false;
+  }, [editing]);
   const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
     try {
       if (editing?.category) await categoryRepo.rename(db, editing.category.id, name);
       else await categoryRepo.create(db, name, type);
@@ -126,6 +134,7 @@ function CategoryEditSheet({ editing, onClose }: { editing: { type: TxType; cate
       onClose();
       toast(t('saved'));
     } catch {
+      saving.current = false;
       toast('Enter a name', { tone: 'error' });
     }
   };

@@ -30,6 +30,8 @@ export interface DriveFile {
   name: string;
   modifiedTime: string;
   size?: string;
+  /** `device` = the install that uploaded it. Missing on files from before devices were tagged. */
+  appProperties?: { device?: string };
 }
 
 /** Android works with just the SHA-1 registered in Google Cloud; iOS also needs its client ID in the build. */
@@ -111,7 +113,7 @@ async function driveFetch(url: string, init: RequestInit = {}): Promise<Response
 export async function listDriveBackups(): Promise<DriveFile[]> {
   const q = new URLSearchParams({
     spaces: 'appDataFolder',
-    fields: 'files(id,name,modifiedTime,size)',
+    fields: 'files(id,name,modifiedTime,size,appProperties)',
     orderBy: 'modifiedTime desc',
     pageSize: '100',
   });
@@ -120,10 +122,16 @@ export async function listDriveBackups(): Promise<DriveFile[]> {
   return json.files ?? [];
 }
 
-/** Create or overwrite `name` (one file per day), then prune to the newest DRIVE_KEEP. */
-export async function uploadDriveBackup(name: string, content: string): Promise<void> {
+/**
+ * Create or overwrite `name` (one file per day per phone), then prune this phone's files to
+ * the newest DRIVE_KEEP. Every phone signed into the same Google account shares the folder,
+ * so a phone only ever overwrites or deletes files tagged with its own `deviceId` (plus
+ * untagged files from older app versions when pruning).
+ */
+export async function uploadDriveBackup(name: string, content: string, deviceId: string): Promise<void> {
   const files = await listDriveBackups();
-  const existing = files.find((f) => f.name === name);
+  const mine = (f: DriveFile) => f.appProperties?.device === deviceId;
+  const existing = files.find((f) => f.name === name && mine(f));
   if (existing) {
     await driveFetch(`${UPLOAD}/files/${encodeURIComponent(existing.id)}?uploadType=media`, {
       method: 'PATCH',
@@ -132,7 +140,7 @@ export async function uploadDriveBackup(name: string, content: string): Promise<
     });
   } else {
     const boundary = `expense-backup-${Date.now()}`;
-    const metadata = { name, parents: ['appDataFolder'], mimeType: 'application/json' };
+    const metadata = { name, parents: ['appDataFolder'], mimeType: 'application/json', appProperties: { device: deviceId } };
     const body =
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${content}\r\n--${boundary}--`;
@@ -144,8 +152,8 @@ export async function uploadDriveBackup(name: string, content: string): Promise<
   }
   // Pruning is housekeeping: never fail a successful upload because of it.
   try {
-    const all = await listDriveBackups();
-    for (const old of all.slice(DRIVE_KEEP)) {
+    const own = (await listDriveBackups()).filter((f) => mine(f) || !f.appProperties?.device);
+    for (const old of own.slice(DRIVE_KEEP)) {
       await driveFetch(`${API}/files/${encodeURIComponent(old.id)}`, { method: 'DELETE' });
     }
   } catch {

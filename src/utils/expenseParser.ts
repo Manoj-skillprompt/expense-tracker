@@ -25,6 +25,8 @@ export interface ParserContext {
 
 export interface ParsedExpense {
   amountPaisa: number | null;
+  /** Index of the amount among the whitespace-separated words of the input, if any. */
+  amountIndex: number | null;
   type: TxType;
   categoryId: string | null;
   accountId: string | null;
@@ -143,23 +145,34 @@ export function parseExpense(text: string, ctx: ParserContext): ParsedExpense {
   const words = raw.map(normalizeWord);
   const used = new Array<boolean>(raw.length).fill(false);
 
-  // 1. Amount — first numeric token (allowing "Rs.250", "1,200", "1.5k").
+  // 1. Amount (allowing "Rs.250", "1,200", "1.5k", a sentence-ending "250.").
+  //    Several numbers ("bought 2 momo for 300"): one marked with Rs/NPR wins, else the largest,
+  //    since a quantity is almost always smaller than the price.
   let amountPaisa: number | null = null;
+  let amountIndex: number | null = null;
+  let amountMarked = false;
   for (let i = 0; i < raw.length; i++) {
-    const tok = raw[i].replace(/[^\p{L}\p{N}.,]+$/u, '');
+    // Trailing punctuation, then a trailing "." / "," that isn't a decimal ("250." → "250").
+    const tok = raw[i].replace(/[^\p{L}\p{N}.,]+$/u, '').replace(/[.,]+$/, '');
     const m = AMOUNT_RE.exec(tok);
-    if (m && m[1] && /\d/.test(m[1])) {
-      const p = toPaisa(m[1] + (m[2] ?? ''));
-      if (p !== null && p > 0) {
-        amountPaisa = p;
-        used[i] = true;
-        // swallow a standalone currency prefix right before it ("Rs. 250")
-        if (i > 0 && (words[i - 1] === 'rs' || words[i - 1] === 'rs.' || words[i - 1] === 'npr')) {
-          used[i - 1] = true;
-        }
-        break;
-      }
+    if (!m || !m[1] || !/\d/.test(m[1])) continue;
+    const p = toPaisa(m[1] + (m[2] ?? ''));
+    if (p === null || p <= 0) continue;
+    const prefixed = i > 0 && (words[i - 1] === 'rs' || words[i - 1] === 'rs.' || words[i - 1] === 'npr');
+    const marked = /^(?:rs|npr)/i.test(tok) || prefixed;
+    const better =
+      amountPaisa === null || (marked && !amountMarked) || (marked === amountMarked && p > amountPaisa);
+    if (better) {
+      amountPaisa = p;
+      amountIndex = i;
+      amountMarked = marked;
     }
+  }
+  if (amountIndex !== null) {
+    used[amountIndex] = true;
+    // swallow a standalone currency prefix right before it ("Rs. 250")
+    const prev = words[amountIndex - 1];
+    if (prev === 'rs' || prev === 'rs.' || prev === 'npr') used[amountIndex - 1] = true;
   }
 
   // 2. Date
@@ -231,6 +244,7 @@ export function parseExpense(text: string, ctx: ParserContext): ParsedExpense {
 
   return {
     amountPaisa,
+    amountIndex,
     type,
     categoryId,
     accountId,

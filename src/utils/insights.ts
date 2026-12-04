@@ -1,6 +1,6 @@
 import { SPENDING_NATURES, type SpendingNature } from '@/db/types';
 
-import { fromBS, localYmd, toBS, type CalendarMode } from './bsDate';
+import { bsNextMonthStart, fromBS, localYmd, toBS, type CalendarMode } from './bsDate';
 
 /** Whole-number percentages that always add up to 100 (largest-remainder rounding). */
 export function naturePercents(totals: Record<SpendingNature, number>): Record<SpendingNature, number> {
@@ -38,7 +38,7 @@ export function weekRange(now: Date): { start: Date; end: Date } {
 export function yearRange(now: Date, mode: CalendarMode): { start: Date; end: Date } {
   if (mode === 'AD') return { start: new Date(now.getFullYear(), 0, 1), end: new Date(now.getFullYear() + 1, 0, 1) };
   const y = toBS(now).year;
-  return { start: fromBS({ year: y, month: 1, day: 1 }), end: fromBS({ year: y + 1, month: 1, day: 1 }) };
+  return { start: fromBS({ year: y, month: 1, day: 1 }), end: bsNextMonthStart(y, 12) };
 }
 
 export interface WeekBar {

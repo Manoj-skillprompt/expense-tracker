@@ -130,6 +130,38 @@ describe('validateBackup rejects bad files before touching SQLite', () => {
     expect(errorOf(l)).toMatch(/transactions\[1\]\.ledgerId/);
   });
 
+  it('rejects empty ledgers / accounts / categories (replace restore would leave the app unusable)', () => {
+    expect(errorOf({ ...valid(), ledgers: [], transactions: [] })).toMatch(/^ledgers: must contain at least one ledger/);
+    expect(errorOf({ ...valid(), accounts: [], transactions: [] })).toMatch(/^accounts: must contain at least one account/);
+    expect(
+      errorOf({ ...valid(), categories: [], transactions: [], keywordMappings: [], budgets: [] }),
+    ).toMatch(/^categories: must contain at least one category/);
+  });
+
+  it('rejects keyword mappings without a category', () => {
+    const b = valid();
+    b.keywordMappings[0].categoryId = null;
+    expect(errorOf(b)).toMatch(/^keywordMappings\[0\]\.categoryId: expected a non-empty string/);
+  });
+
+  it('normalises other date spellings to the stored UTC form', () => {
+    const b = valid();
+    b.transactions[0].dateIso = '2026-11-27T10:00+05:45';
+    b.transactions[0].createdAt = '2026-11-27';
+    const r = validateBackup(b);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.backup.transactions[0].dateIso).toBe('2026-11-27T04:15:00.000Z');
+    expect(r.backup.transactions[0].createdAt).toBe('2026-11-27T00:00:00.000Z');
+  });
+
+  it('rejects transaction dates the B.S. calendar cannot show', () => {
+    for (const dateIso of ['1900-01-01T00:00:00.000Z', '2040-01-01T00:00:00.000Z']) {
+      const b = valid();
+      b.transactions[0].dateIso = dateIso;
+      expect(errorOf(b)).toMatch(/^transactions\[0\]\.dateIso: date is outside the supported range/);
+    }
+  });
+
   it('rejects bad reference rows', () => {
     const b = valid();
     b.categories[0].type = 'other';

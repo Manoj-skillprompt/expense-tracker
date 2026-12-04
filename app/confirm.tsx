@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -42,6 +42,8 @@ export default function ConfirmScreen() {
   const [learn, setLearn] = useState<LearnHint | undefined>(undefined);
   const [picker, setPicker] = useState<PickerKind | 'amount'>(null);
   const [saving, setSaving] = useState(false);
+  // State updates aren't synchronous: the ref stops a double tap in the same frame.
+  const savingRef = useRef(false);
   // New entry: build the draft from the transcript as soon as the parser is ready.
   if (!editId && !draft && ctx) {
     const said = params.transcript ?? '';
@@ -115,7 +117,8 @@ export default function ConfirmScreen() {
       setPicker('amount');
       return;
     }
-    if (saving) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       if (editId) {
@@ -137,6 +140,7 @@ export default function ConfirmScreen() {
         });
       }
     } catch {
+      savingRef.current = false;
       setSaving(false);
       toast('Could not save. Please try again.', { tone: 'error' });
     }

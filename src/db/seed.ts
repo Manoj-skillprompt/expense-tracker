@@ -84,30 +84,36 @@ export const SEED_KEYWORDS: Record<string, string> = {
 
 /** Idempotent: safe to run on every launch. Never overwrites user changes. */
 export async function seed(db: SQLiteDatabase): Promise<void> {
-  await db.withTransactionAsync(async () => {
-    for (const l of SEED_LEDGERS) {
-      await db.runAsync(
-        'INSERT OR IGNORE INTO ledgers (id, key, name, is_default) VALUES (?, ?, ?, ?)',
-        l.id, l.id, l.name, l.isDefault ? 1 : 0,
-      );
-    }
-    for (const a of SEED_ACCOUNTS) {
-      await db.runAsync(
-        'INSERT OR IGNORE INTO accounts (id, key, name, initial_balance_paisa, is_default) VALUES (?, ?, ?, 0, ?)',
-        a.key, a.key, a.name, a.isDefault ? 1 : 0,
-      );
-    }
-    for (const c of SEED_CATEGORIES) {
-      await db.runAsync(
-        'INSERT OR IGNORE INTO categories (id, key, name, icon, type, default_nature) VALUES (?, ?, ?, ?, ?, ?)',
-        c.key, c.key, c.name, c.icon, c.type, c.nature,
-      );
-    }
-    for (const [keyword, categoryKey] of Object.entries(SEED_KEYWORDS)) {
-      await db.runAsync(
-        'INSERT OR IGNORE INTO keyword_mappings (keyword, category_id, usage_count) VALUES (?, ?, 1)',
-        keyword, categoryKey,
-      );
-    }
-  });
+  await db.withTransactionAsync(() => seedRows(db));
+}
+
+/** The seed inserts without a transaction of its own, for callers already inside one (restore). */
+export async function seedRows(db: SQLiteDatabase): Promise<void> {
+  for (const l of SEED_LEDGERS) {
+    await db.runAsync(
+      'INSERT OR IGNORE INTO ledgers (id, key, name, is_default) VALUES (?, ?, ?, ?)',
+      l.id, l.id, l.name, l.isDefault ? 1 : 0,
+    );
+  }
+  for (const a of SEED_ACCOUNTS) {
+    await db.runAsync(
+      'INSERT OR IGNORE INTO accounts (id, key, name, initial_balance_paisa, is_default) VALUES (?, ?, ?, 0, ?)',
+      a.key, a.key, a.name, a.isDefault ? 1 : 0,
+    );
+  }
+  for (const c of SEED_CATEGORIES) {
+    await db.runAsync(
+      'INSERT OR IGNORE INTO categories (id, key, name, icon, type, default_nature) VALUES (?, ?, ?, ?, ?, ?)',
+      c.key, c.key, c.name, c.icon, c.type, c.nature,
+    );
+  }
+  for (const [keyword, categoryKey] of Object.entries(SEED_KEYWORDS)) {
+    // By key, not id: after a restore the category with this key may have another id
+    // (a plain VALUES insert would then break the foreign key and abort the transaction).
+    await db.runAsync(
+      `INSERT OR IGNORE INTO keyword_mappings (keyword, category_id, usage_count)
+       SELECT ?, id, 1 FROM categories WHERE key = ?`,
+      keyword, categoryKey,
+    );
+  }
 }

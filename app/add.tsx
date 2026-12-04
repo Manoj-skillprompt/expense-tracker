@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -46,6 +46,8 @@ export default function AddScreen() {
   const [nature, setNature] = useState<SpendingNature | null>(null);
   const [picker, setPicker] = useState<PickerKind>(null);
   const [saving, setSaving] = useState(false);
+  // State updates aren't synchronous: the ref stops a double tap in the same frame.
+  const savingRef = useRef(false);
 
   const catId = categoryId ?? gridIds[0] ?? null;
   const category = catId ? categoryById.get(catId) : undefined;
@@ -82,7 +84,8 @@ export default function AddScreen() {
       toast(t('need_amount'), { tone: 'error' });
       return;
     }
-    if (saving) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const { tx } = await saveDraft(db, {
@@ -108,6 +111,7 @@ export default function AddScreen() {
         },
       });
     } catch {
+      savingRef.current = false;
       setSaving(false);
       toast('Could not save. Please try again.', { tone: 'error' });
     }

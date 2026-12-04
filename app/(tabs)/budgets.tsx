@@ -16,6 +16,7 @@ import { budgetRepo } from '@/db/repositories/budgetRepo';
 import { useBudgets } from '@/hooks/useBudgets';
 import { useReferenceData } from '@/hooks/useReferenceData';
 import { useTheme } from '@/hooks/useTheme';
+import { ensureNotificationPermission } from '@/services/notifications';
 import { formatNPR, paisaToInput, toPaisa } from '@/utils/currency';
 
 const RING_R = 44;
@@ -204,10 +205,17 @@ function BudgetSheet({ editing, onClose }: { editing: Editing; onClose: () => vo
       toast(t('need_amount'), { tone: 'error' });
       return;
     }
-    await budgetRepo.upsert(db, categoryId, p);
+    try {
+      await budgetRepo.upsert(db, categoryId, p);
+    } catch {
+      toast('Could not save. Please try again.', { tone: 'error' });
+      return;
+    }
     notifyChanged();
     onClose();
     toast(t('budget_saved'));
+    // Budget alerts are notifications: ask now (once), or BudgetWatcher's alerts are silently dropped.
+    if (editing?.isNew) void ensureNotificationPermission(true).catch(() => undefined);
   };
   const remove = async () => {
     await budgetRepo.remove(db, categoryId);

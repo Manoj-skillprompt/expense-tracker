@@ -1,5 +1,5 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { categoryLabel } from '@/constants/categories';
 import { t } from '@/constants/labels';
@@ -18,9 +18,16 @@ export function BudgetWatcher() {
   const { summary, cycle } = useBudgets();
   const { categoryById } = useReferenceData();
   const busy = useRef(false);
+  // Bumped when an update arrives while a check is running, so that update gets its own check after.
+  const [rerun, setRerun] = useState(0);
+  const missed = useRef(false);
 
   useEffect(() => {
-    if (!summary || busy.current) return;
+    if (!summary) return;
+    if (busy.current) {
+      missed.current = true;
+      return;
+    }
     const items = summary.rows.map((r) => ({ id: r.budget.id, ratio: r.ratio }));
     if (summary.hasOverall && summary.totalLimit > 0) items.push({ id: 'bud_overall', ratio: summary.totalSpent / summary.totalLimit });
     if (items.length === 0) return;
@@ -44,8 +51,12 @@ export function BudgetWatcher() {
       .catch(() => undefined)
       .finally(() => {
         busy.current = false;
+        if (missed.current) {
+          missed.current = false;
+          setRerun((n) => n + 1);
+        }
       });
-  }, [summary, cycle.startIso, db, categoryById]);
+  }, [summary, cycle.startIso, db, categoryById, rerun]);
 
   return null;
 }

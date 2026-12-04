@@ -134,8 +134,21 @@ describe('parseExpense — realistic phrases', () => {
     });
   });
 
-  it('"2 coffees 300" → first number wins, plural keyword', () => {
-    expect(parse('2 coffees 300')).toMatchObject({ amountPaisa: 200, categoryId: 'cat_food' });
+  it('"2 coffees 300" → the price, not the quantity; plural keyword', () => {
+    expect(parse('2 coffees 300')).toMatchObject({ amountPaisa: 30000, categoryId: 'cat_food' });
+  });
+
+  it('several numbers: Rs-marked wins, else the largest', () => {
+    expect(parse('bought 2 momo for 300').amountPaisa).toBe(30000);
+    expect(parse('500 for 2 people').amountPaisa).toBe(50000);
+    expect(parse('table 12 momo Rs 8').amountPaisa).toBe(800);
+    expect(parse('table 12 momo Rs.8').amountPaisa).toBe(800);
+  });
+
+  it('a sentence-ending full stop keeps the amount', () => {
+    expect(parse('Spent 250.')).toMatchObject({ amountPaisa: 25000, note: '' });
+    expect(parse('Momo 1,20,000.').amountPaisa).toBe(12000000);
+    expect(parse('tea 12.50.').amountPaisa).toBe(1250);
   });
 
   it('"medicine 450 hijo" → Nepali relative day', () => {

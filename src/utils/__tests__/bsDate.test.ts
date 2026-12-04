@@ -116,3 +116,22 @@ describe('toBS matches the official calendar', () => {
     }
   });
 });
+
+describe('the library\'s last year (B.S. 2090)', () => {
+  it('converts Jan–Apr 2034, which A.D. + 57 would look up in 2091', () => {
+    expect(toBS(new Date(2033, 11, 30))).toEqual({ year: 2090, month: 9, day: 15 });
+    expect(toBS(new Date(2034, 0, 5)).year).toBe(2090);
+    expect(toBS(new Date(2034, 0, 5)).month).toBe(9);
+  });
+
+  it('gives month ranges through Chaitra 2090 without asking for 2091', () => {
+    const chaitra = fromBS({ year: 2090, month: 12, day: 5 });
+    const r = bsMonthRange(chaitra);
+    expect(new Date(r.startIso)).toEqual(fromBS({ year: 2090, month: 12, day: 1 }));
+    expect(new Date(r.endIso).getTime()).toBeGreaterThan(chaitra.getTime());
+  });
+
+  it('throws a clear error past the end of the table', () => {
+    expect(() => toBS(new Date(2035, 0, 1))).toThrow();
+  });
+});

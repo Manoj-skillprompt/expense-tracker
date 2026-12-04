@@ -9,10 +9,12 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { Platform } from 'react-native';
 
 import { getSchemaVersion } from '@/db/migrations';
+import { seedRows } from '@/db/seed';
 import { accountRepo } from '@/db/repositories/accountRepo';
-import { budgetRepo } from '@/db/repositories/budgetRepo';
+import { budgetId, budgetRepo } from '@/db/repositories/budgetRepo';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
 import { keywordRepo } from '@/db/repositories/keywordRepo';
 import { ledgerRepo } from '@/db/repositories/ledgerRepo';
@@ -42,19 +44,31 @@ async function shareFile(name: string, content: string, mimeType: string, UTI: s
   await Sharing.shareAsync(file.uri, { mimeType, UTI, dialogTitle });
 }
 
+/**
+ * Reads every table from ONE snapshot. withExclusiveTransactionAsync runs on its own
+ * connection, so (WAL) it sees only committed data: no half-saved entry between two
+ * reads (which would make the file fail validation), and never the middle of a
+ * restore running on the app's connection.
+ */
 export async function collectBackup(db: SQLiteDatabase): Promise<BackupFile> {
-  const [settings, ledgers, accounts, categories, transactions, keywordMappings, budgets, schemaVersion] = await Promise.all([
-    settingsRepo.all(db),
-    ledgerRepo.list(db),
-    accountRepo.list(db),
-    categoryRepo.list(db),
-    transactionRepo.list(db),
-    keywordRepo.list(db),
-    budgetRepo.list(db),
-    getSchemaVersion(db),
-  ]);
-  for (const k of DEVICE_ONLY_SETTING_KEYS) delete settings[k];
-  return buildBackup({ settings, ledgers, accounts, categories, transactions, keywordMappings, budgets }, schemaVersion);
+  const read = async (c: SQLiteDatabase) => {
+    const settings = await settingsRepo.all(c);
+    const ledgers = await ledgerRepo.list(c);
+    const accounts = await accountRepo.list(c);
+    const categories = await categoryRepo.list(c);
+    const transactions = await transactionRepo.list(c);
+    const keywordMappings = await keywordRepo.list(c);
+    const budgets = await budgetRepo.list(c);
+    const schemaVersion = await getSchemaVersion(c);
+    for (const k of DEVICE_ONLY_SETTING_KEYS) delete settings[k];
+    return buildBackup({ settings, ledgers, accounts, categories, transactions, keywordMappings, budgets }, schemaVersion);
+  };
+  if (Platform.OS === 'web') return read(db); // exclusive transactions aren't supported on web
+  let backup: BackupFile | undefined;
+  await db.withExclusiveTransactionAsync(async (txn) => {
+    backup = await read(txn);
+  });
+  return backup!;
 }
 
 /** Write expense-backup-YYYY-MM-DD.json and open the share sheet. */
@@ -209,10 +223,13 @@ export async function restoreBackup(db: SQLiteDatabase, backup: BackupFile, mode
     }
 
     for (const b of backup.budgets) {
+      // Re-derive the id from the LOCAL category: a category matched by key can have a different
+      // id here, and budgetRepo only ever finds a budget by budgetId(categoryId).
       // Merge keeps the limits set on this phone.
+      const categoryId = mapRef(categoryMap, b.categoryId);
       await db.runAsync(
         `INSERT INTO budgets (id, month, category_id, limit_paisa) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-        b.id, b.month, mapRef(categoryMap, b.categoryId), b.limitPaisa,
+        budgetId(categoryId), b.month, categoryId, b.limitPaisa,
       );
     }
     for (const k of backup.keywordMappings) {
@@ -224,6 +241,13 @@ export async function restoreBackup(db: SQLiteDatabase, backup: BackupFile, mode
     for (const [key, value] of Object.entries(backup.settings)) {
       if (DEVICE_ONLY_SETTING_KEYS.includes(key)) continue;
       await db.runAsync('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', key, value);
+    }
+    if (mode === 'replace') {
+      // An older backup may predate built-in categories / keywords added since (seed_version is
+      // kept on this phone, so launch won't re-seed). Last, so the backup's own rows win.
+      await seedRows(db);
+      await normaliseDefault(db, 'ledgers');
+      await normaliseDefault(db, 'accounts');
     }
   });
 

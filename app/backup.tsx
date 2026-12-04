@@ -1,5 +1,5 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -36,8 +36,12 @@ export default function BackupScreen() {
   const [driveFiles, setDriveFiles] = useState<DriveFile[] | null>(null);
   const driveOk = isDriveAvailable();
 
+  // A ref, not `busy`: state hasn't updated yet when a second tap lands in the same frame,
+  // and run(null, …) never set it at all.
+  const running = useRef(false);
   const run = async (kind: Busy, fn: () => Promise<void>) => {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(kind);
     try {
       await fn();
@@ -46,6 +50,7 @@ export default function BackupScreen() {
         e instanceof NothingToExportError ? t('export_empty') : e instanceof SharingUnavailableError ? t('export_unavailable') : e instanceof Error ? e.message : 'Something went wrong';
       toast(msg, { tone: 'error' });
     } finally {
+      running.current = false;
       setBusy(null);
     }
   };
@@ -75,7 +80,12 @@ export default function BackupScreen() {
   const backupFile = () =>
     run('file', async () => {
       await exportBackup(db, t('backup_file'));
-      await recordBackup(db, 'file');
+      // The share sheet resolves the same way whether the file was saved or the sheet was
+      // dismissed, so ask before treating it as a backup (it silences the reminder).
+      Alert.alert(t('backup_file_confirm'), t('backup_file_confirm_sub'), [
+        { text: t('backup_file_no'), style: 'cancel' },
+        { text: t('backup_file_yes'), onPress: () => void recordBackup(db, 'file').catch(() => undefined) },
+      ]);
     });
 
   const restoreFile = () =>

@@ -7,6 +7,7 @@
  * stored (shown in Settings) and never interrupt the user.
  */
 import * as BackgroundTask from 'expo-background-task';
+import { randomUUID } from 'expo-crypto';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import * as TaskManager from 'expo-task-manager';
 
@@ -49,6 +50,15 @@ export async function snoozeReminder(db: SQLiteDatabase, until: string) {
   emitBackupStatusChange();
 }
 
+/** This install's id (created on first use). Device-only: never exported or restored. */
+async function getDeviceId(db: SQLiteDatabase): Promise<string> {
+  const existing = await settingsRepo.get(db, BACKUP_KEYS.deviceId);
+  if (existing) return existing;
+  const id = randomUUID();
+  await settingsRepo.set(db, BACKUP_KEYS.deviceId, id);
+  return id;
+}
+
 // ---- Drive backup ----
 let inFlight: Promise<void> | null = null;
 
@@ -58,7 +68,7 @@ export function runDriveBackup(db: SQLiteDatabase): Promise<void> {
     inFlight = (async () => {
       try {
         const backup = await collectBackup(db);
-        await uploadDriveBackup(backupFileName(), JSON.stringify(backup));
+        await uploadDriveBackup(backupFileName(), JSON.stringify(backup), await getDeviceId(db));
         await recordBackup(db, 'drive');
       } catch (e) {
         await settingsRepo.set(db, BACKUP_KEYS.lastDriveError, e instanceof Error ? e.message : String(e)).catch(() => {});

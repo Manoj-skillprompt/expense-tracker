@@ -49,6 +49,15 @@ export function useVoiceInput({ onTranscript, onEnd, onVolume, lang = 'en-US' }:
     silenceTimer.current = null;
   };
 
+  // start() awaits the permission dialog; the screen may be closed by the time it returns.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (!speech) return;
     const subs = [
@@ -88,6 +97,7 @@ export function useVoiceInput({ onTranscript, onEnd, onVolume, lang = 'en-US' }:
     }
     try {
       const perm = await speech.requestPermissionsAsync();
+      if (!mounted.current) return;
       if (!perm.granted) {
         setStatus('denied');
         return;

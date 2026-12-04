@@ -50,6 +50,8 @@ const clean = (w: string) => w.toLowerCase().replace(/^[^\p{L}\p{N}.]+|[^\p{L}\p
 const DIGIT_RE = /^(?:rs\.?)?\d[\d,]*(?:\.\d+)?k?$/i;
 
 const isScale = (w: string) => HUNDRED.has(w) || w in SCALES;
+/** Hundred-words that are also ordinary words ("let's say …"): never START a number. */
+const AMBIGUOUS_SCALE = new Set(['say']);
 const isSmall = (w: string) => w in UNITS || w in TENS;
 
 export function tokenize(text: string): Token[] {
@@ -107,6 +109,23 @@ function digitValue(raw: string): number | null {
 /** Up to 2 decimal places, no trailing zeros ("150000", "12.5"). */
 const fmt = (n: number) => String(Math.round(n * 100) / 100);
 
+const scaleValue = (w: string) => (HUNDRED.has(w) ? 100 : SCALES[w]);
+
+/** Last index of the number-word run starting at `i` ("twenty five", "two lakh and fifty thousand"). */
+function runEnd(words: string[], i: number): number {
+  let j = i;
+  while (
+    j + 1 < words.length &&
+    (isSmall(words[j + 1]) ||
+      isScale(words[j + 1]) ||
+      (words[j + 1] === 'and' && j + 2 < words.length && (isSmall(words[j + 2]) || isScale(words[j + 2]))) ||
+      (words[j + 1] in NEPALI_UNITS && j + 2 < words.length && isScale(words[j + 2])))
+  ) {
+    j++;
+  }
+  return j;
+}
+
 /** Convert spoken numbers in `text`; returns tokens that map back to the original. */
 export function convertNumbers(text: string): Token[] {
   const tokens = tokenize(text);
@@ -120,13 +139,29 @@ export function convertNumbers(text: string): Token[] {
     // 1. digit + scale ("1.5 lakh", "2 hazar", "5 hundred") — always.
     if (DIGIT_RE.test(w) && i + 1 < tokens.length && isScale(words[i + 1])) {
       let j = i + 1;
-      let value = digitValue(w) ?? 0;
-      value *= HUNDRED.has(words[j]) ? 100 : SCALES[words[j]];
+      let value = (digitValue(w) ?? 0) * scaleValue(words[j]);
       // "1 lakh 20 thousand"
       while (j + 2 < tokens.length && DIGIT_RE.test(words[j + 1]) && isScale(words[j + 2])) {
-        const v = digitValue(words[j + 1]) ?? 0;
-        value += v * (HUNDRED.has(words[j + 2]) ? 100 : SCALES[words[j + 2]]);
+        value += (digitValue(words[j + 1]) ?? 0) * scaleValue(words[j + 2]);
         j += 2;
+      }
+      // A smaller remainder after the last scale: "1 lakh 20,000", "2 thousand (and) 500",
+      // "1 lakh twenty thousand". Only if it is below that scale, so it can't be a separate number.
+      const lastScale = scaleValue(words[j]);
+      const k = words[j + 1] === 'and' ? j + 2 : j + 1;
+      if (k < tokens.length && DIGIT_RE.test(words[k]) && !isScale(words[k + 1] ?? '')) {
+        const v = digitValue(words[k]);
+        if (v !== null && v > 0 && v < lastScale) {
+          value += v;
+          j = k;
+        }
+      } else if (k < tokens.length && (isSmall(words[k]) || (words[k] in NEPALI_UNITS && isScale(words[k + 1] ?? '')))) {
+        const e = runEnd(words, k);
+        const v = wordsToNumber(words.slice(k, e + 1));
+        if (v !== null && v > 0 && v < lastScale) {
+          value += v;
+          j = e;
+        }
       }
       out.push({ text: fmt(value), start: tokens[i].start, end: tokens[j].end, converted: true });
       i = j;
@@ -136,19 +171,10 @@ export function convertNumbers(text: string): Token[] {
     // 2. number words — only when there is no digit amount.
     const startsRun =
       isSmall(w) ||
-      isScale(w) ||
+      (isScale(w) && !AMBIGUOUS_SCALE.has(w)) ||
       ((w in NEPALI_UNITS || w === 'a') && i + 1 < words.length && isScale(words[i + 1]));
     if (!hasDigitAmount && startsRun && !(w === 'a' && !isScale(words[i + 1] ?? ''))) {
-      let j = i;
-      while (
-        j + 1 < tokens.length &&
-        (isSmall(words[j + 1]) ||
-          isScale(words[j + 1]) ||
-          (words[j + 1] === 'and' && j + 2 < tokens.length && (isSmall(words[j + 2]) || isScale(words[j + 2]))) ||
-          (words[j + 1] in NEPALI_UNITS && j + 2 < tokens.length && isScale(words[j + 2])))
-      ) {
-        j++;
-      }
+      const j = runEnd(words, i);
       // A lone "a"/"one" before a non-number is not an amount worth taking over a keyword.
       const value = wordsToNumber(words.slice(i, j + 1));
       if (value !== null && value > 0) {

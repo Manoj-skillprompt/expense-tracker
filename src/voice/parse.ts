@@ -85,11 +85,10 @@ export function parseUtterance(transcript: string, ctx: ParserContext): ParsedUt
   }
 
   // Spans in the ORIGINAL transcript.
+  // `text` is the tokens joined by single spaces, so the parser's word index is the token index.
   let amount: Span | null = null;
-  if (base.amountPaisa !== null) {
-    const t = tokens.find((tok) => /\d/.test(tok.text) && /^(?:rs\.?)?\d[\d,]*(?:\.\d+)?k?[.,!?]?$/i.test(tok.text));
-    if (t) amount = [t.start, t.end];
-  }
+  const amountTok = base.amountIndex !== null ? tokens[base.amountIndex] : undefined;
+  if (amountTok) amount = [amountTok.start, amountTok.end];
   let category: Span | null = null;
   if (categoryMatched && base.matchedKeyword) {
     const kw = base.matchedKeyword;

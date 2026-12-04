@@ -18,8 +18,9 @@ import { Txt } from './Txt';
 
 /**
  * Candy Pop toast: an ink pill with a sun check and an optional action (Undo).
- * Every screen is a JS stack screen (no native modals), so one host at the
- * root draws above all of them.
+ * Every screen is a JS stack screen, so one host at the root draws above all of
+ * them. Bottom sheets are native Modals (their own window, above the root), so
+ * each open sheet renders its own host and the root one steps aside meanwhile.
  */
 export interface ToastOptions {
   action?: { label: string; onPress: () => void };
@@ -36,12 +37,23 @@ interface ToastState extends ToastOptions {
 type Show = (message: string, options?: ToastOptions) => void;
 
 const ShowContext = createContext<Show | null>(null);
-const StateContext = createContext<{ toast: ToastState | null; dismiss: () => void } | null>(null);
+const StateContext = createContext<{
+  toast: ToastState | null;
+  dismiss: () => void;
+  /** Hosts mounted inside open Modals; while > 0 the root host draws nothing. */
+  modalHosts: number;
+  registerModalHost: () => () => void;
+} | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seq = useRef(0);
+  const [modalHosts, setModalHosts] = useState(0);
+  const registerModalHost = useCallback(() => {
+    setModalHosts((n) => n + 1);
+    return () => setModalHosts((n) => n - 1);
+  }, []);
 
   const dismiss = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -59,7 +71,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     if (timer.current) clearTimeout(timer.current);
   }, []);
 
-  const state = useMemo(() => ({ toast, dismiss }), [toast, dismiss]);
+  const state = useMemo(
+    () => ({ toast, dismiss, modalHosts, registerModalHost }),
+    [toast, dismiss, modalHosts, registerModalHost],
+  );
   // `show` is stable, so screens that only show toasts never re-render because of one.
   return (
     <ShowContext.Provider value={show}>
@@ -74,8 +89,10 @@ export function useToast(): Show {
   return show;
 }
 
-export function ToastHost({ bottomOffset = 112 }: { bottomOffset?: number }) {
+export function ToastHost({ bottomOffset = 112, inModal = false }: { bottomOffset?: number; inModal?: boolean }) {
   const ctx = useContext(StateContext);
+  const register = ctx?.registerModalHost;
+  useEffect(() => (inModal && register ? register() : undefined), [inModal, register]);
   const { colors, radius, shadow } = useTheme();
   const insets = useSafeAreaInsets();
   const [anim] = useState(() => new Animated.Value(0));
@@ -88,6 +105,8 @@ export function ToastHost({ bottomOffset = 112 }: { bottomOffset?: number }) {
   }, [toast, anim]);
 
   if (!ctx || !toast) return null;
+  // Inside a Modal the root host would draw a second, dimmed copy behind the sheet.
+  if (!inModal && ctx.modalHosts > 0) return null;
   const icon = toast.tone === 'error' ? 'alert' : toast.tone === 'info' ? 'bell' : 'check';
 
   return (

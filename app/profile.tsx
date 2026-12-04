@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -318,10 +318,22 @@ function LedgersSheet({ visible, onClose, activeId, onPick, count }: { visible: 
   const { ledgers } = useReferenceData();
   const [text, setText] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
+  const saving = useRef(false);
+  // The sheet stays mounted while hidden: start fresh each time it opens, so a rename
+  // abandoned last time doesn't turn the next "add" into a rename.
+  const [was, setWas] = useState(visible);
+  if (visible !== was) {
+    setWas(visible);
+    if (visible) {
+      setText('');
+      setRenaming(null);
+    }
+  }
 
   const submit = async () => {
     const name = text.trim();
-    if (!name) return;
+    if (!name || saving.current) return;
+    saving.current = true;
     try {
       if (renaming) await ledgerRepo.rename(db, renaming, name);
       else onPick((await ledgerRepo.create(db, name)).id);
@@ -331,6 +343,8 @@ function LedgersSheet({ visible, onClose, activeId, onPick, count }: { visible: 
       toast(t('ledger_saved'));
     } catch {
       toast('Could not save that name', { tone: 'error' });
+    } finally {
+      saving.current = false;
     }
   };
 

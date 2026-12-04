@@ -21,6 +21,7 @@ import {
   type Transaction,
   type TxType,
 } from '@/db/types';
+import { toBS } from '@/utils/bsDate';
 
 export const BACKUP_VERSION = 1;
 
@@ -111,9 +112,21 @@ function oneOf<T extends string>(o: Obj, k: string, path: string, allowed: reado
   if (typeof v !== 'string' || !allowed.includes(v as T)) fail(`${path}.${k}`, `expected one of ${allowed.join(', ')}`);
   return v as T;
 }
+/** Any parseable date, normalised to the app's form (UTC "…Z"): SQLite compares these as strings. */
 function isoDate(o: Obj, k: string, path: string): string {
   const v = str(o, k, path);
-  if (Number.isNaN(new Date(v).getTime())) fail(`${path}.${k}`, 'expected an ISO date');
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) fail(`${path}.${k}`, 'expected an ISO date');
+  return d.toISOString();
+}
+/** A transaction date the B.S. calendar can show (about A.D. 1943–2033); outside it toBS() throws. */
+function bsDate(o: Obj, k: string, path: string): string {
+  const v = isoDate(o, k, path);
+  try {
+    toBS(v);
+  } catch {
+    fail(`${path}.${k}`, 'date is outside the supported range (about 1943–2033)');
+  }
   return v;
 }
 
@@ -184,10 +197,15 @@ export function validateBackup(raw: unknown): ValidationResult {
       (c) => c.id,
     );
 
+    // A replace restore wipes these tables first; an empty list would leave the app unusable.
+    if (ledgers.length === 0) fail('ledgers', 'must contain at least one ledger');
+    if (accounts.length === 0) fail('accounts', 'must contain at least one account');
+    if (categories.length === 0) fail('categories', 'must contain at least one category');
+
     const ledgerIds = new Set(ledgers.map((l) => l.id));
     const accountIds = new Set(accounts.map((a) => a.id));
     const categoryIds = new Set(categories.map((c) => c.id));
-    const ref = (value: string | null, ids: Set<string>, path: string) => {
+    const ref = <T extends string | null>(value: T, ids: Set<string>, path: string): T => {
       if (value !== null && !ids.has(value)) fail(path, `refers to "${value}", which is not in this backup`);
       return value;
     };
@@ -202,7 +220,7 @@ export function validateBackup(raw: unknown): ValidationResult {
         categoryId: ref(strOrNull(o, 'categoryId', p), categoryIds, `${p}.categoryId`),
         accountId: ref(strOrNull(o, 'accountId', p), accountIds, `${p}.accountId`),
         note: strOrNull(o, 'note', p),
-        dateIso: isoDate(o, 'dateIso', p),
+        dateIso: bsDate(o, 'dateIso', p),
         createdAt: isoDate(o, 'createdAt', p),
         ledgerId: ref(strOrNull(o, 'ledgerId', p), ledgerIds, `${p}.ledgerId`),
         spendingNature: oneOf<SpendingNature>(o, 'spendingNature', p, SPENDING_NATURES, 'need'),
@@ -216,7 +234,7 @@ export function validateBackup(raw: unknown): ValidationResult {
       'keywordMappings',
       (o, p): KeywordMapping => ({
         keyword: str(o, 'keyword', p),
-        categoryId: ref(str(o, 'categoryId', p), categoryIds, `${p}.categoryId`) as string,
+        categoryId: ref(str(o, 'categoryId', p), categoryIds, `${p}.categoryId`),
         usageCount: int(o, 'usageCount', p, 0),
       }),
       (k) => k.keyword,

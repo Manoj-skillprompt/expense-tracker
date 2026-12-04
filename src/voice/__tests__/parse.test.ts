@@ -102,3 +102,33 @@ describe('number words', () => {
     expect(convertNumbers('char momo').map((t) => t.text)).toEqual(['char', 'momo']);
   });
 });
+
+describe('review fixes', () => {
+  const amount = (s: string) => parseUtterance(s, ctx).amountPaisa;
+
+  it('keeps the amount when the recogniser adds a full stop', () => {
+    expect(amount('Spent 250.')).toBe(25000);
+    expect(amount('Momo 1,20,000.')).toBe(12000000);
+  });
+
+  it('adds a smaller remainder after a scale word', () => {
+    expect(amount('spent 1 lakh 20,000 on momo')).toBe(12000000);
+    expect(amount('spent 2 thousand 500 on momo')).toBe(250000);
+    expect(amount('2 thousand and 500 momo')).toBe(250000);
+    expect(amount('1 lakh twenty thousand momo')).toBe(12000000);
+    // Not smaller than the scale → a separate number, the larger one stays the amount.
+    expect(amount('2 thousand 5000 momo')).toBe(500000);
+  });
+
+  it('does not read "say" as a hundred unless a number comes first', () => {
+    expect(amount("let's say momo fifty")).toBe(5000);
+    expect(amount('dui say momo')).toBe(20000);
+    expect(amount('5 say momo')).toBe(50000);
+  });
+
+  it('takes the price over a quantity and highlights it', () => {
+    const r = parseUtterance('bought 2 momo for 300', ctx);
+    expect(r.amountPaisa).toBe(30000);
+    expect(r.spans.amount).toEqual([18, 21]);
+  });
+});

@@ -105,21 +105,38 @@ export function toBS(date: Date | string): BSDate {
   const day = epochDay(localYmd(d));
   // The B.S. year is A.D. + 57 from Baisakh 1 (mid-April) onward, A.D. + 56 before it.
   let year = d.getFullYear() + 57;
-  let starts = bsMonthStarts(year);
+  let starts: number[];
+  try {
+    starts = bsMonthStarts(year);
+  } catch {
+    // Jan–Apr of the library's last year (B.S. 2090): A.D. + 57 is past the table, the answer is A.D. + 56.
+    year -= 1;
+    starts = bsMonthStarts(year);
+  }
   if (day < starts[0]) {
     year -= 1;
     starts = bsMonthStarts(year);
   }
+  if (day >= starts[12]) throw new RangeError(`${localYmd(d)} is outside the supported B.S. range`);
   let m = 11;
   while (m > 0 && day < starts[m]) m--;
   return { year, month: m + 1, day: day - starts[m] + 1 };
 }
 
+const epochToLocal = (epoch: number) => localMidnight(new Date(epoch * DAY_MS).toISOString().slice(0, 10));
+
 /** Local-midnight Date for a B.S. date. */
 export function fromBS(bs: BSDate): Date {
   // Via the (corrected) month-start table so both directions agree.
-  const epoch = bsMonthStarts(bs.year)[bs.month - 1] + bs.day - 1;
-  return localMidnight(new Date(epoch * DAY_MS).toISOString().slice(0, 10));
+  return epochToLocal(bsMonthStarts(bs.year)[bs.month - 1] + bs.day - 1);
+}
+
+/**
+ * Local midnight of the 1st of the month AFTER B.S. `year`/`month` (month 12 → next Baisakh 1).
+ * Read from this year's table, so it also works in the library's last year (2090).
+ */
+export function bsNextMonthStart(year: number, month: number): Date {
+  return epochToLocal(bsMonthStarts(year)[month]);
 }
 
 /** "Mangsir 12, 2083" */
@@ -175,9 +192,7 @@ export function dayKey(date: Date | string): string {
 export function bsMonthRange(date: Date = new Date()): { startIso: string; endIso: string } {
   const bs = toBS(date);
   const start = fromBS({ year: bs.year, month: bs.month, day: 1 });
-  const next =
-    bs.month === 12 ? { year: bs.year + 1, month: 1, day: 1 } : { year: bs.year, month: bs.month + 1, day: 1 };
-  const end = fromBS(next);
+  const end = bsNextMonthStart(bs.year, bs.month);
   return { startIso: start.toISOString(), endIso: end.toISOString() };
 }
 

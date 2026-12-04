@@ -24,6 +24,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { formatNPR, formatSigned } from '@/utils/currency';
 
 import { Icon, type IconName } from './Icon';
+import { ToastHost } from './Toast';
 import { Txt } from './Txt';
 
 // ---------------------------------------------------------------------------
@@ -39,9 +40,11 @@ export function Pressy({ style, pressedScale = 0.97, disabled, ...rest }: Pressy
       accessibilityRole="button"
       disabled={disabled}
       {...rest}
+      // Dimming comes BEFORE the caller's style, so a caller can opt out with `opacity: 1`
+      // (e.g. the Add amount box, which is only "disabled" because there's one ledger to cycle).
       style={({ pressed }) => [
-        style,
         disabled ? { opacity: 0.45 } : null,
+        style,
         pressed ? { opacity: 0.88, transform: [{ scale: pressedScale }] } : null,
       ]}
     />
@@ -574,6 +577,8 @@ export function Sheet({
           )}
         </View>
       </KeyboardAvoidingView>
+      {/* A Modal is its own native window: the root host would be hidden behind it. */}
+      <ToastHost inModal />
     </Modal>
   );
 }

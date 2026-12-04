@@ -6,7 +6,7 @@
  * 28 is the cap because every A.D. month has ≥ 28 days and every B.S. month ≥ 29,
  * so the start day always exists.
  */
-import { formatChipDate, formatMonth, fromBS, toBS, type CalendarMode } from './bsDate';
+import { bsNextMonthStart, formatChipDate, formatMonth, fromBS, toBS, type CalendarMode } from './bsDate';
 
 export const MIN_CYCLE_DAY = 1;
 export const MAX_CYCLE_DAY = 28;
@@ -50,9 +50,10 @@ function bsCycle(date: Date, startDay: number): CycleRange {
       year -= 1;
     }
   }
-  const nextMonth = month === 12 ? 1 : month + 1;
-  const nextYear = month === 12 ? year + 1 : year;
-  return range(fromBS({ year, month, day: startDay }), fromBS({ year: nextYear, month: nextMonth, day: startDay }));
+  // From this year's table (not fromBS of the next year), so Chaitra 2090 works too.
+  const end = bsNextMonthStart(year, month);
+  end.setDate(end.getDate() + startDay - 1);
+  return range(fromBS({ year, month, day: startDay }), end);
 }
 
 /** The cycle containing `date`, as a half-open range for `date_iso >= ? AND date_iso < ?`. */

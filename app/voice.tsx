@@ -70,6 +70,8 @@ export default function VoiceScreen() {
   const [chosenMode, setMode] = useState<Mode>('checking');
   const reviewOnEnd = useRef(true);
   const transcriptRef = useRef('');
+  // Recognition can end more than once (silence, Stop, error): never quick-save twice.
+  const reviewing = useRef(false);
   const level = useSharedValue(0.6);
 
   const onTranscript = useCallback((text: string) => {
@@ -83,22 +85,30 @@ export default function VoiceScreen() {
   const review = useCallback(
     async (text: string, source: 'voice' | 'manual') => {
       const said = text.trim();
-      if (!said || !ctx) return;
+      if (!said || !ctx || reviewing.current) return;
+      reviewing.current = true;
       const parsed: ParsedUtterance = parseUtterance(said, ctx);
       if (quickSave && parsed.confidence === 'high' && parsed.amountPaisa) {
         const category = parsed.categoryId ? categoryById.get(parsed.categoryId) : undefined;
-        const { tx } = await saveDraft(db, {
-          type: parsed.type,
-          amountPaisa: parsed.amountPaisa,
-          categoryId: parsed.categoryId,
-          accountId: parsed.accountId,
-          note: parsed.note,
-          dateIso: parsed.dateIso,
-          ledgerId: activeLedger?.id ?? null,
-          nature: category?.defaultNature ?? 'need',
-          source,
-          transcript: said,
-        });
+        let tx;
+        try {
+          ({ tx } = await saveDraft(db, {
+            type: parsed.type,
+            amountPaisa: parsed.amountPaisa,
+            categoryId: parsed.categoryId,
+            accountId: parsed.accountId,
+            note: parsed.note,
+            dateIso: parsed.dateIso,
+            ledgerId: activeLedger?.id ?? null,
+            nature: category?.defaultNature ?? 'need',
+            source,
+            transcript: said,
+          }));
+        } catch {
+          reviewing.current = false;
+          toast('Could not save. Please try again.', { tone: 'error' });
+          return;
+        }
         notifyChanged();
         goBack();
         toast(`${t('saved')} · ${formatNPR(parsed.amountPaisa)} ${categoryLabel(category)}`, {

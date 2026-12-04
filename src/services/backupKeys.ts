@@ -7,6 +7,8 @@ export const BACKUP_KEYS = {
   driveEmail: 'drive_account_email',
   lastDriveBackupAt: 'last_drive_backup_at',
   lastDriveError: 'last_drive_error',
+  /** Random id of this install: tags its Drive files so phones on one account don't overwrite each other. */
+  deviceId: 'device_id',
 } as const;
 
 /** Device-only settings: backup state above, plus the seed marker (so a restore re-checks defaults). */
